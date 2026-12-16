@@ -275,18 +275,34 @@ $('#file').addEventListener('change', async e => {
   const f = e.target.files[0];
   if(!f) return;
   try{
-    let rows;
+    let rows, nombresCajeros = [];
     if(/\.csv$/i.test(f.name)){
       rows = parseCSV(await f.text());
+      nombresCajeros = cajerosDesde(rows);
     } else {
       if(typeof XLSX === 'undefined') throw new Error('No se pudo cargar el lector de Excel. Use un CSV.');
       const wb = XLSX.read(await f.arrayBuffer());
-      rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:''});
+      const hojaCaj = wb.SheetNames.find(n => /cajer/i.test(n));
+      const hojaProd = wb.SheetNames.find(n => n !== hojaCaj) || wb.SheetNames[0];
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[hojaProd], {defval:''});
+      if(hojaCaj){
+        nombresCajeros = XLSX.utils.sheet_to_json(wb.Sheets[hojaCaj], {defval:''})
+          .map(r => String(Object.values(r)[0] ?? '').trim()).filter(Boolean);
+      }
+      nombresCajeros = nombresCajeros.concat(cajerosDesde(rows));
     }
     const list = toProducts(rows);
-    if(!list.length) throw new Error('No se encontraron productos. Revise las columnas.');
-    setProducts(list);
-    toast(list.length + ' productos cargados');
+    if(!list.length && !nombresCajeros.length) throw new Error('No se encontraron productos ni cajeros. Revise las columnas.');
+    if(list.length) setProducts(list);
+    if(nombresCajeros.length){
+      cajeros = [...new Set(nombresCajeros)];
+      saveCajeros();
+      renderCajeros();
+    }
+    const partes = [];
+    if(list.length) partes.push(list.length + ' productos');
+    if(nombresCajeros.length) partes.push(cajeros.length + ' cajeros');
+    toast('Cargados: ' + partes.join(' y '));
   }catch(err){
     toast(err.message || 'Error al leer el archivo', 'err');
   }
@@ -558,6 +574,7 @@ function exportarExcel(){
     'N° venta': i + 1,
     'Fecha': s.fecha,
     'Método de pago': nombreMetodo[s.metodo] || s.metodo,
+    'Cajero/a': s.cajero || '—',
     'Total': s.total,
     'Recibido': s.recibido,
     'Vuelto': s.vuelto,
@@ -592,6 +609,15 @@ function exportarExcel(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ventas), 'Ventas');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalle), 'Detalle productos');
+  const porCajero = [...new Set(sales.map(s => s.cajero || '—'))].map(c => {
+    const del = sales.filter(s => (s.cajero || '—') === c);
+    return {
+      'Cajero/a': c,
+      'Cantidad de ventas': del.length,
+      'Total cobrado': del.reduce((a, s) => a + s.total, 0)
+    };
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(porCajero), 'Por cajero');
   const hoy = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(wb, 'ventas_' + hoy + '.xlsx');
   toast('Archivo de ventas descargado');
@@ -613,6 +639,11 @@ function renderCajeros(){
   if(cajeros.includes(prev)) sel.value = prev;
 }
 function cajeroActual(){ return $('#cajeroSel').value || '—'; }
+function cajerosDesde(rows){
+  if(!rows.length) return [];
+  const key = Object.keys(rows[0]).find(k => /^cajeros?$/.test(norm(k)));
+  return key ? rows.map(r => String(r[key] || '').trim()).filter(Boolean) : [];
+}
 $('#btnCajeros').addEventListener('click', () => {
   showModal(`
     <h2>👤 Cajeros</h2>
